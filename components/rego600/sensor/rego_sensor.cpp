@@ -14,13 +14,13 @@ void RegoSensor::dump_config() {
 }
 
 void RegoSensor::update() {
-    int16_t result = 0;
-    if (this->hub_->read_value(this->rego_variable_, &result)) {
-        this->publish_state(result * this->value_factor_);
-    }
-    else {
-        ESP_LOGE(TAG, "Could not update sensor \"%s\"", this->get_name().c_str());
-    }
+    this->hub_->read_value(this->rego_variable_, [this](bool ok, int16_t result) {
+        if (ok) {
+            this->publish_state(result * this->value_factor_);
+        } else {
+            ESP_LOGE(TAG, "Could not update sensor \"%s\"", this->get_name().c_str());
+        }
+    });
 }
 
 }  // namespace rego

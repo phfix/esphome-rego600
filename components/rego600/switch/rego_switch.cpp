@@ -6,26 +6,8 @@ namespace rego {
 static const char *TAG = "rego.switch";
 
 void RegoSwitch::setup() {
-    ESP_LOGD(TAG, "Restoring switch %s", this->get_name().c_str());
-    int16_t result = 0;
-    if (this->hub_->read_value(this->rego_variable_, &result)) {
-        this->publish_state(result == this->action_payload_true_);
-    }
-}
-
-void RegoSwitch::loop() {
-    if ((this->attempt_ != 0) && !this->hub_->get_uart_bussy()) {
-        if (this->attempt_ <= this->max_retry_attempts_) {
-            this->write_state(this->retry_value_);
-            this->attempt_++;
-        }
-        else {
-            if (this->hub_->get_log_all()) {
-                ESP_LOGI(TAG, "Abort retry after %u attempts", this->attempt_);
-            }
-            this->attempt_ = 0;
-        }
-    }
+    // Read the current state once at start; it is published when the answer arrives.
+    this->update();
 }
 
 void RegoSwitch::dump_config() {
@@ -34,37 +16,43 @@ void RegoSwitch::dump_config() {
     ESP_LOGCONFIG(TAG, "  Rego variable: 0x%s", this->int_to_hex(this->rego_variable_).c_str());
     ESP_LOGCONFIG(TAG, "  Payload true: %s", this->int_to_hex(this->action_payload_true_).c_str());
     ESP_LOGCONFIG(TAG, "  Payload false: %s", this->int_to_hex(this->action_payload_false_).c_str());
-    ESP_LOGCONFIG(TAG, "  Hub: %s", this->hub_);
+    ESP_LOGCONFIG(TAG, "  Hub: %s", this->hub_->to_str().c_str());
 }
 
 void RegoSwitch::update() {
-    int16_t result = 0;
-    if (this->hub_->read_value(this->rego_variable_, &result)) {
-        this->publish_state(result == this->action_payload_true_);
-    }
-    else {
-        ESP_LOGE(TAG, "Could not update switch \"%s\"", this->get_name().c_str());
-    }
+    this->hub_->read_value(this->rego_variable_, [this](bool ok, int16_t result) {
+        if (ok) {
+            this->publish_state(result == this->action_payload_true_);
+        } else {
+            ESP_LOGE(TAG, "Could not update switch \"%s\"", this->get_name().c_str());
+        }
+    });
 }
 
 void RegoSwitch::write_state(bool state) {
-    uint16_t result = 0;
-    // uint16_t value = (uint16_t)state;
+    this->attempt_ = 0;
+    this->write_(state);
+}
+
+void RegoSwitch::write_(bool state) {
     int16_t value = (state ? this->action_payload_true_ : this->action_payload_false_);
-    if (this->hub_->write_value(this->rego_variable_, value, &result)) {
-        this->publish_state(state);
-        this->attempt_ = 0;
-    }
-    else {
-        ESP_LOGE(TAG, "Could not set \"%s\" to switch \"%s\"", (state ? "true" : "false"), this->get_name().c_str());
-        if ((this->max_retry_attempts_ != 0) && (this->attempt_ == 0)) {
-            this->attempt_ = 1;
-            this->retry_value_ = state;
-            if (this->hub_->get_log_all()) {
-                ESP_LOGI(TAG, "Scheduling for retry");
-            }
+    this->hub_->write_value(this->rego_variable_, value, [this, state](bool ok) {
+        if (ok) {
+            this->publish_state(state);
+            this->attempt_ = 0;
+            return;
         }
-    }
+        ESP_LOGE(TAG, "Could not set \"%s\" to switch \"%s\"", (state ? "true" : "false"), this->get_name().c_str());
+        if (this->attempt_ < this->max_retry_attempts_) {
+            this->attempt_++;
+            if (this->hub_->get_log_all()) {
+                ESP_LOGI(TAG, "Retry %u of %u", this->attempt_, this->max_retry_attempts_);
+            }
+            this->write_(state);
+        } else {
+            this->attempt_ = 0;
+        }
+    });
 }
 
 }  // namespace rego

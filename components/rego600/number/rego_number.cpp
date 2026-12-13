@@ -6,26 +6,8 @@ namespace rego {
 static const char *TAG = "rego.number";
 
 void RegoNumber::setup() {
-    ESP_LOGD(TAG, "Restoring number %s", this->get_name().c_str());
-    int16_t result = 0;
-    if (this->hub_->read_value(this->rego_variable_, &result)) {
-        this->publish_state(result * this->value_factor_);
-    }
-}
-
-void RegoNumber::loop() {
-    if ((this->attempt_ != 0) && !this->hub_->get_uart_bussy()) {
-        if (this->attempt_ <= this->max_retry_attempts_) {
-            this->control(this->retry_value_);
-            this->attempt_++;
-        }
-        else {
-            if (this->hub_->get_log_all()) {
-                ESP_LOGI(TAG, "Abort retry after %u attempts", this->attempt_);
-            }
-            this->attempt_ = 0;
-        }
-    }
+    // Read the current value once at start; it is published when the answer arrives.
+    this->update();
 }
 
 void RegoNumber::dump_config() {
@@ -37,31 +19,38 @@ void RegoNumber::dump_config() {
 }
 
 void RegoNumber::update() {
-    int16_t result = 0;
-    if (this->hub_->read_value(this->rego_variable_, &result)) {
-        this->publish_state(result * this->value_factor_);
-    }
-    else {
-        ESP_LOGE(TAG, "Could not update number \"%s\"", this->get_name().c_str());
-    }
+    this->hub_->read_value(this->rego_variable_, [this](bool ok, int16_t result) {
+        if (ok) {
+            this->publish_state(result * this->value_factor_);
+        } else {
+            ESP_LOGE(TAG, "Could not update number \"%s\"", this->get_name().c_str());
+        }
+    });
 }
 
 void RegoNumber::control(float value) {
-    uint16_t result = 0;
-    if (this->hub_->write_value(this->rego_variable_, (int16_t)(value / this->value_factor_), &result)) {
-        this->publish_state(value);
-        this->attempt_ = 0;
-    }
-    else {
-        ESP_LOGE(TAG, "Could not write \"%f\" to number \"%s\"", value, this->get_name().c_str());
-        if ((this->max_retry_attempts_ != 0) && (this->attempt_ == 0)) {
-            this->attempt_ = 1;
-            this->retry_value_ = value;
-            if (this->hub_->get_log_all()) {
-                ESP_LOGI(TAG, "Scheduling for retry");
-            }
+    this->attempt_ = 0;
+    this->write_(value);
+}
+
+void RegoNumber::write_(float value) {
+    this->hub_->write_value(this->rego_variable_, (int16_t)(value / this->value_factor_), [this, value](bool ok) {
+        if (ok) {
+            this->publish_state(value);
+            this->attempt_ = 0;
+            return;
         }
-    }
+        ESP_LOGE(TAG, "Could not write \"%f\" to number \"%s\"", value, this->get_name().c_str());
+        if (this->attempt_ < this->max_retry_attempts_) {
+            this->attempt_++;
+            if (this->hub_->get_log_all()) {
+                ESP_LOGI(TAG, "Retry %u of %u", this->attempt_, this->max_retry_attempts_);
+            }
+            this->write_(value);
+        } else {
+            this->attempt_ = 0;
+        }
+    });
 }
 
 }  // namespace rego

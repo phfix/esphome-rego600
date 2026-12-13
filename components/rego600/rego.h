@@ -1,6 +1,9 @@
 /*!
  * Base definition for rego_interface with class definitions for both internal and external use.
- * 
+ *
+ * The hub talks to the Rego controller without blocking: entities queue a
+ * request together with a callback, and loop() runs one request at a time
+ * (wait for the inter-command gap, send, collect the answer, call back).
  */
 
 #pragma once
@@ -12,6 +15,8 @@
 
 #include <cstdint>
 #include <cstddef>
+#include <deque>
+#include <functional>
 #include <memory>
 #include <string>
 #include <vector>
@@ -24,22 +29,22 @@ namespace esphome {
 namespace rego {
 
 #define MAX_READ 128
+#define MAX_QUEUE 64
+
+using ReadCallback = std::function<void(bool ok, int16_t value)>;
+using WriteCallback = std::function<void(bool ok)>;
 
 class RegoInterfaceComponent : public Component {
 public:
-    // Function override declarations
-    void setup() override { this->bussy_ = false; }
+    void setup() override {}
     void dump_config() override;
     void loop() override;
 
-    // Function override definitions
+    // Queue a read of a register; cb is called from loop() with the result.
+    void read_value(int16_t reg, ReadCallback cb);
+    // Queue a write of a register; cb is called from loop() with the result.
+    void write_value(int16_t reg, int16_t value, WriteCallback cb);
 
-    // Function declaration component
-    bool read_value(int16_t reg, int16_t *result);
-    bool read_text(int16_t reg, std::string *result);
-    bool write_value(int16_t reg, int16_t value, uint16_t *result);
-
-    // Function definitions component
     void set_model(std::string model){ this->model_ = model; }
     void set_log_all(bool log_all) {this->log_all_ = log_all; }
     void set_read_delay(uint32_t delay) {this->read_delay_ = delay; }
@@ -47,29 +52,46 @@ public:
     void set_retry_attempts(uint8_t attempts) {this->read_retry_attempts_ = attempts; }
     void set_command_gap(uint32_t gap) {this->command_gap_ = gap; }
     void set_uart_parent(esphome::uart::UARTComponent *parent) { this->uart_ = parent; }
-    bool get_uart_bussy() { return this->bussy_; }
+    bool get_uart_bussy() { return this->state_ != State::IDLE || !this->queue_.empty(); }
     bool get_log_all() { return this->log_all_; }
     std::string to_str() { return "Model: " + this->model_ + " UART: " + std::to_string(this->uart_->get_baud_rate()) + " baud"; }
 
 protected:
-    // Function definitions
-    bool command_and_response(uint8_t addr, uint8_t cmd, uint16_t reg, uint16_t val, size_t *available, uint8_t *response);
+    enum class State : uint8_t { IDLE, WAITING };
+
+    struct Request {
+        uint8_t cmd;
+        int16_t reg;
+        int16_t val;
+        ReadCallback on_read;
+        WriteCallback on_write;
+    };
+
+    bool enqueue_(Request &&req);
+    void start_request_();
+    void finish_request_(bool complete);
+    bool decode_read_(int16_t *result);
+    uint32_t response_timeout_() const { return this->read_delay_ + (uint32_t) this->read_retry_attempts_ * this->read_retry_sleep_; }
     void int16_to_7bit_array(int16_t value, uint8_t *write_array); // convert int (16 bit) to array for sending
     std::string data_to_hexstr(const uint8_t *data, size_t len);
 
-    // Thread mutex
-    bool bussy_ = false;
-    uint16_t bussy_counter_ = 0;
+    // Request state
+    std::deque<Request> queue_;
+    State state_{State::IDLE};
+    uint8_t response_[MAX_READ];
+    size_t received_{0};
+    size_t expected_{0};
+    uint32_t request_start_{0};
+    uint32_t last_transaction_end_{0};
 
     // Config parameters
     esphome::uart::UARTComponent *uart_{nullptr};
     std::string model_;
-    bool log_all_;
+    bool log_all_{false};
     uint32_t read_delay_ = 10;
     uint32_t read_retry_sleep_ = 10;
     uint8_t read_retry_attempts_ = 5;
     uint32_t command_gap_ = 100;
-    uint32_t last_transaction_end_ = 0;
 };
 
 class RegoBase : public PollingComponent {

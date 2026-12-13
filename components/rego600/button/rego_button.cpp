@@ -5,21 +5,6 @@ namespace rego {
 
 static const char *TAG = "rego.button";
 
-void RegoButton::loop() {
-    if ((this->attempt_ != 0) && !this->hub_->get_uart_bussy()) {
-        if (this->attempt_ <= this->max_retry_attempts_) {
-            this->press_action();
-            this->attempt_++;
-        }
-        else {
-            if (this->hub_->get_log_all()) {
-                ESP_LOGI(TAG, "Abort retry after %u attempts", this->attempt_);
-            }
-            this->attempt_ = 0;
-        }
-    }
-}
-
 void RegoButton::dump_config() {
     ESP_LOGCONFIG(TAG, "Rego Button:");
     LOG_BUTTON("  ", "Button", this);
@@ -29,19 +14,27 @@ void RegoButton::dump_config() {
 }
 
 void RegoButton::press_action() {
-    uint16_t result = 0;
-    if (this->hub_->write_value(this->rego_variable_, this->action_payload_, &result)) {
-        this->attempt_ = 0;
-    }
-    else {
-        ESP_LOGE(TAG, "Could not perform button command \"%s\"", this->get_name().c_str());
-        if ((this->max_retry_attempts_ != 0) && (this->attempt_ == 0)) {
-            this->attempt_ = 1;
-            if (this->hub_->get_log_all()) {
-                ESP_LOGI(TAG, "Scheduling for retry");
-            }
+    this->attempt_ = 0;
+    this->send_();
+}
+
+void RegoButton::send_() {
+    this->hub_->write_value(this->rego_variable_, this->action_payload_, [this](bool ok) {
+        if (ok) {
+            this->attempt_ = 0;
+            return;
         }
-    }
+        ESP_LOGE(TAG, "Could not perform button command \"%s\"", this->get_name().c_str());
+        if (this->attempt_ < this->max_retry_attempts_) {
+            this->attempt_++;
+            if (this->hub_->get_log_all()) {
+                ESP_LOGI(TAG, "Retry %u of %u", this->attempt_, this->max_retry_attempts_);
+            }
+            this->send_();
+        } else {
+            this->attempt_ = 0;
+        }
+    });
 }
 
 }  // namespace rego
