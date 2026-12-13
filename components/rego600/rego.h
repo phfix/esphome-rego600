@@ -42,9 +42,10 @@ public:
     // Function definitions component
     void set_model(std::string model){ this->model_ = model; }
     void set_log_all(bool log_all) {this->log_all_ = log_all; }
-    void set_read_delay(int delay) {this->read_delay_ = delay; }
-    void set_retry_sleep(int sleep) {this->read_retry_sleep_ = sleep; }
+    void set_read_delay(uint32_t delay) {this->read_delay_ = delay; }
+    void set_retry_sleep(uint32_t sleep) {this->read_retry_sleep_ = sleep; }
     void set_retry_attempts(uint8_t attempts) {this->read_retry_attempts_ = attempts; }
+    void set_command_gap(uint32_t gap) {this->command_gap_ = gap; }
     void set_uart_parent(esphome::uart::UARTComponent *parent) { this->uart_ = parent; }
     bool get_uart_bussy() { return this->bussy_; }
     bool get_log_all() { return this->log_all_; }
@@ -64,9 +65,11 @@ protected:
     esphome::uart::UARTComponent *uart_{nullptr};
     std::string model_;
     bool log_all_;
-    uint8_t read_delay_ = 10;
-    uint8_t read_retry_sleep_ = 10;
+    uint32_t read_delay_ = 10;
+    uint32_t read_retry_sleep_ = 10;
     uint8_t read_retry_attempts_ = 5;
+    uint32_t command_gap_ = 100;
+    uint32_t last_transaction_end_ = 0;
 };
 
 class RegoBase : public PollingComponent {

@@ -66,7 +66,7 @@ bool RegoInterfaceComponent::read_value(int16_t reg, int16_t *result)
     }
 
     *result = ( (int16_t)*(response+1) << 14 ) | ( (int16_t)*(response+2) << 7 ) | (int16_t)*(response+3);
-    ESP_LOGD(TAG, "Response decoded to %u", *result);
+    ESP_LOGD(TAG, "Response decoded to %d", *result);
     return true;
 }
 
@@ -121,7 +121,7 @@ bool RegoInterfaceComponent::read_text(int16_t reg, std::string *result)
     }
     std::string text_string(text, j);
     // *result = ( (int16_t)*(response+1) << 14 ) | ( (int16_t)*(response+2) << 7 ) | (int16_t)*(response+3);
-    // ESP_LOGD(TAG, "Response decoded to %u", *result);
+    // ESP_LOGD(TAG, "Response decoded to %d", *result);
     return true;
 }
 
@@ -185,6 +185,16 @@ bool RegoInterfaceComponent::command_and_response(uint8_t addr, uint8_t cmd, uin
         *(request+8) ^= *(request+i); // update XOR with data
     }
 
+    // The Rego ignores a command that arrives too soon after its previous
+    // answer: keep a minimum gap between the end of one transaction and the
+    // start of the next.
+    if (this->command_gap_ > 0 && this->last_transaction_end_ != 0) {
+        uint32_t since = millis() - this->last_transaction_end_;
+        if (since < this->command_gap_) {
+            delay(this->command_gap_ - since);
+        }
+    }
+
     // Discard any stale bytes (late answer to a previous, timed-out request)
     // so they are not taken as the answer to this request.
     {
@@ -233,6 +243,7 @@ bool RegoInterfaceComponent::command_and_response(uint8_t addr, uint8_t cmd, uin
     }
 
     this->bussy_ = false;
+    this->last_transaction_end_ = millis();
     if (*available == 0) {
         ESP_LOGE(TAG, "No response within %u ms", timeout);
         return false;
