@@ -185,34 +185,62 @@ bool RegoInterfaceComponent::command_and_response(uint8_t addr, uint8_t cmd, uin
         *(request+8) ^= *(request+i); // update XOR with data
     }
 
+    // Discard any stale bytes (late answer to a previous, timed-out request)
+    // so they are not taken as the answer to this request.
+    {
+        uint8_t junk[MAX_READ];
+        size_t n;
+        while ((n = this->uart_->available()) > 0) {
+            n = std::min<size_t>(n, MAX_READ);
+            this->uart_->read_array(junk, n);
+            ESP_LOGW(TAG, "Discarded stale UART data before send: %s", this->data_to_hexstr(junk, n).c_str());
+        }
+    }
+
     // Send command
     ESP_LOGD(TAG, "Command to send: %s", this->data_to_hexstr(request, sizeof(request)).c_str());
-    // this->activity_set_active("Write data");
     this->uart_->write_array(request, sizeof(request));
     this->uart_->flush();
 
-    // Read result
-    delay(this->read_delay_);
-    uint8_t attempt = 0;
-    while (attempt <= this->read_retry_attempts_) {
-        if ((*available = this->uart_->available()) > 0) {
-            size_t read_bytes = std::min<size_t>(*available, MAX_READ);
-            this->uart_->read_array(response, read_bytes);
-            ESP_LOGD(TAG, "Response received: %s", this->data_to_hexstr(response, *available).c_str());
-            break;
+    // Expected answer length: read value = 5 bytes, write = 1 byte (ack).
+    // Other commands (text etc.) have unknown length: wait for silence instead.
+    size_t expected = 0;
+    if (cmd == 0x02) expected = 5;
+    else if (cmd == 0x03) expected = 1;
+
+    // Collect bytes until the full answer has arrived (or timeout).
+    // Earlier code took whatever was in the buffer at the first poll, which
+    // split answers in two and shifted all following values one step.
+    const uint32_t timeout = (uint32_t) this->read_delay_ +
+                             (uint32_t) this->read_retry_attempts_ * this->read_retry_sleep_;
+    const uint32_t start = millis();
+    uint32_t last_rx = start;
+    *available = 0;
+    while (true) {
+        size_t n = this->uart_->available();
+        if (n > 0) {
+            n = std::min<size_t>(n, MAX_READ - *available);
+            if (n == 0) break;  // buffer full
+            this->uart_->read_array(response + *available, n);
+            *available += n;
+            last_rx = millis();
+            if (expected > 0 && *available >= expected) break;
         }
-        attempt++;
-        if (attempt <= this->read_retry_attempts_) {
-            if (this->log_all_) {
-                ESP_LOGD(TAG, "No response yet, sleeping %ums and retrying", this->read_retry_sleep_);
-            }
-            delay(this->read_retry_sleep_);
-        }
+        uint32_t now = millis();
+        if (expected == 0 && *available > 0 && (now - last_rx) > 20) break;  // unknown length: 20 ms silence
+        if ((now - start) > timeout) break;
+        delay(2);
     }
 
     this->bussy_ = false;
     if (*available == 0) {
-        ESP_LOGE(TAG, "No response after %u attempts", (attempt));
+        ESP_LOGE(TAG, "No response within %u ms", timeout);
+        return false;
+    }
+    ESP_LOGD(TAG, "Response received: %s (%u ms)", this->data_to_hexstr(response, *available).c_str(),
+             (unsigned) (millis() - start));
+    if (expected > 0 && *available < expected) {
+        ESP_LOGE(TAG, "Incomplete response (%u of %u bytes) within %u ms", *available, expected, timeout);
         return false;
     }
     return true;
