@@ -41,9 +41,13 @@ public:
     void loop() override;
 
     // Queue a read of a register; cb is called from loop() with the result.
-    void read_value(int16_t reg, ReadCallback cb);
+    // owner identifies the caller: a read for the same owner and register that
+    // is already queued or in flight is not queued again.
+    void read_value(const void *owner, int16_t reg, ReadCallback cb);
     // Queue a write of a register; cb is called from loop() with the result.
-    void write_value(int16_t reg, int16_t value, WriteCallback cb);
+    // A write to the same register that is still waiting in the queue gets the
+    // new value and callback instead (the latest value wins).
+    void write_value(const void *owner, int16_t reg, int16_t value, WriteCallback cb);
 
     void set_model(std::string model){ this->model_ = model; }
     void set_log_all(bool log_all) {this->log_all_ = log_all; }
@@ -60,6 +64,7 @@ protected:
     enum class State : uint8_t { IDLE, WAITING };
 
     struct Request {
+        const void *owner;
         uint8_t cmd;
         int16_t reg;
         int16_t val;

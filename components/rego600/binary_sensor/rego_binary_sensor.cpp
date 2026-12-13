@@ -14,7 +14,7 @@ void RegoBinarySensor::dump_config() {
 }
 
 void RegoBinarySensor::update() {
-    this->hub_->read_value(this->rego_variable_, [this](bool ok, int16_t result) {
+    this->hub_->read_value(this, this->rego_variable_, [this](bool ok, int16_t result) {
         if (ok) {
             this->publish_state(result == this->payload_true_);
         } else {

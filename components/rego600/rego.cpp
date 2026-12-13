@@ -16,8 +16,18 @@ void RegoInterfaceComponent::dump_config() {
     ESP_LOGCONFIG(TAG, "  Timeout: %u ms, command gap: %u ms", (unsigned) this->response_timeout_(), (unsigned) this->command_gap_);
 }
 
-void RegoInterfaceComponent::read_value(int16_t reg, ReadCallback cb) {
+void RegoInterfaceComponent::read_value(const void *owner, int16_t reg, ReadCallback cb) {
+    // Already queued or in flight for this caller: its answer is on the way.
+    for (const Request &q : this->queue_) {
+        if (q.cmd == 0x02 && q.owner == owner && q.reg == reg) {
+            if (this->log_all_) {
+                ESP_LOGD(TAG, "Read of 0x%04x already queued, skipping", (unsigned) (uint16_t) reg);
+            }
+            return;
+        }
+    }
     Request req{};
+    req.owner = owner;
     req.cmd = 0x02;
     req.reg = reg;
     req.val = 0;
@@ -25,8 +35,23 @@ void RegoInterfaceComponent::read_value(int16_t reg, ReadCallback cb) {
     this->enqueue_(std::move(req));
 }
 
-void RegoInterfaceComponent::write_value(int16_t reg, int16_t value, WriteCallback cb) {
+void RegoInterfaceComponent::write_value(const void *owner, int16_t reg, int16_t value, WriteCallback cb) {
+    // A write to the same register still waiting in the queue takes the new
+    // value instead. The front request is skipped while it is in flight.
+    size_t first = (this->state_ == State::WAITING) ? 1 : 0;
+    for (size_t i = first; i < this->queue_.size(); i++) {
+        Request &q = this->queue_[i];
+        if (q.cmd == 0x03 && q.reg == reg) {
+            ESP_LOGD(TAG, "Write to 0x%04x already queued, replacing value %d with %d",
+                     (unsigned) (uint16_t) reg, q.val, value);
+            q.owner = owner;
+            q.val = value;
+            q.on_write = std::move(cb);
+            return;
+        }
+    }
     Request req{};
+    req.owner = owner;
     req.cmd = 0x03;
     req.reg = reg;
     req.val = value;

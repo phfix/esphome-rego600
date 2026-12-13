@@ -20,7 +20,7 @@ void RegoSwitch::dump_config() {
 }
 
 void RegoSwitch::update() {
-    this->hub_->read_value(this->rego_variable_, [this](bool ok, int16_t result) {
+    this->hub_->read_value(this, this->rego_variable_, [this](bool ok, int16_t result) {
         if (ok) {
             this->publish_state(result == this->action_payload_true_);
         } else {
@@ -36,7 +36,7 @@ void RegoSwitch::write_state(bool state) {
 
 void RegoSwitch::write_(bool state) {
     int16_t value = (state ? this->action_payload_true_ : this->action_payload_false_);
-    this->hub_->write_value(this->rego_variable_, value, [this, state](bool ok) {
+    this->hub_->write_value(this, this->rego_variable_, value, [this, state](bool ok) {
         if (ok) {
             this->publish_state(state);
             this->attempt_ = 0;

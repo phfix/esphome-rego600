@@ -19,7 +19,7 @@ void RegoNumber::dump_config() {
 }
 
 void RegoNumber::update() {
-    this->hub_->read_value(this->rego_variable_, [this](bool ok, int16_t result) {
+    this->hub_->read_value(this, this->rego_variable_, [this](bool ok, int16_t result) {
         if (ok) {
             this->publish_state(result * this->value_factor_);
         } else {
@@ -34,7 +34,7 @@ void RegoNumber::control(float value) {
 }
 
 void RegoNumber::write_(float value) {
-    this->hub_->write_value(this->rego_variable_, (int16_t)(value / this->value_factor_), [this, value](bool ok) {
+    this->hub_->write_value(this, this->rego_variable_, (int16_t)(value / this->value_factor_), [this, value](bool ok) {
         if (ok) {
             this->publish_state(value);
             this->attempt_ = 0;

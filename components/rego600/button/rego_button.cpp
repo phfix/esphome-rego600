@@ -19,7 +19,7 @@ void RegoButton::press_action() {
 }
 
 void RegoButton::send_() {
-    this->hub_->write_value(this->rego_variable_, this->action_payload_, [this](bool ok) {
+    this->hub_->write_value(this, this->rego_variable_, this->action_payload_, [this](bool ok) {
         if (ok) {
             this->attempt_ = 0;
             return;
