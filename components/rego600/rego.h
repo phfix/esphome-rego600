@@ -33,6 +33,13 @@ namespace rego {
 
 using ReadCallback = std::function<void(bool ok, int16_t value)>;
 using WriteCallback = std::function<void(bool ok)>;
+// ok = the full expected length arrived; data/len hold whatever did arrive.
+using RawCallback = std::function<void(bool ok, const uint8_t *data, size_t len)>;
+
+// Command ids (Rego 6xx serial protocol)
+static const uint8_t CMD_READ_SYSTEM_REG = 0x02;
+static const uint8_t CMD_WRITE_SYSTEM_REG = 0x03;
+static const uint8_t CMD_READ_LAST_ERROR = 0x40;
 
 class RegoInterfaceComponent : public Component {
 public:
@@ -48,6 +55,9 @@ public:
     // A write to the same register that is still waiting in the queue gets the
     // new value and callback instead (the latest value wins).
     void write_value(const void *owner, int16_t reg, int16_t value, WriteCallback cb);
+    // Queue any read command with a known answer length (e.g. last error line,
+    // 42 bytes); the raw answer is passed to cb. Duplicates are skipped like reads.
+    void read_raw(const void *owner, uint8_t cmd, int16_t reg, size_t expected, RawCallback cb);
 
     void set_model(std::string model){ this->model_ = model; }
     void set_log_all(bool log_all) {this->log_all_ = log_all; }
@@ -68,9 +78,13 @@ protected:
         uint8_t cmd;
         int16_t reg;
         int16_t val;
+        size_t expected;
         ReadCallback on_read;
         WriteCallback on_write;
+        RawCallback on_raw;
     };
+
+    bool is_queued_(const void *owner, uint8_t cmd, int16_t reg) const;
 
     bool enqueue_(Request &&req);
     void start_request_();

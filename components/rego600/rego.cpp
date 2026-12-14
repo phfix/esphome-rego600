@@ -16,22 +16,40 @@ void RegoInterfaceComponent::dump_config() {
     ESP_LOGCONFIG(TAG, "  Timeout: %u ms, command gap: %u ms", (unsigned) this->response_timeout_(), (unsigned) this->command_gap_);
 }
 
-void RegoInterfaceComponent::read_value(const void *owner, int16_t reg, ReadCallback cb) {
+bool RegoInterfaceComponent::is_queued_(const void *owner, uint8_t cmd, int16_t reg) const {
     // Already queued or in flight for this caller: its answer is on the way.
     for (const Request &q : this->queue_) {
-        if (q.cmd == 0x02 && q.owner == owner && q.reg == reg) {
+        if (q.cmd == cmd && q.owner == owner && q.reg == reg) {
             if (this->log_all_) {
-                ESP_LOGD(TAG, "Read of 0x%04x already queued, skipping", (unsigned) (uint16_t) reg);
+                ESP_LOGD(TAG, "Command %02x for 0x%04x already queued, skipping", cmd, (unsigned) (uint16_t) reg);
             }
-            return;
+            return true;
         }
     }
+    return false;
+}
+
+void RegoInterfaceComponent::read_value(const void *owner, int16_t reg, ReadCallback cb) {
+    if (this->is_queued_(owner, CMD_READ_SYSTEM_REG, reg)) return;
     Request req{};
     req.owner = owner;
-    req.cmd = 0x02;
+    req.cmd = CMD_READ_SYSTEM_REG;
     req.reg = reg;
     req.val = 0;
+    req.expected = 5;
     req.on_read = std::move(cb);
+    this->enqueue_(std::move(req));
+}
+
+void RegoInterfaceComponent::read_raw(const void *owner, uint8_t cmd, int16_t reg, size_t expected, RawCallback cb) {
+    if (this->is_queued_(owner, cmd, reg)) return;
+    Request req{};
+    req.owner = owner;
+    req.cmd = cmd;
+    req.reg = reg;
+    req.val = 0;
+    req.expected = std::min<size_t>(expected, MAX_READ);
+    req.on_raw = std::move(cb);
     this->enqueue_(std::move(req));
 }
 
@@ -52,9 +70,10 @@ void RegoInterfaceComponent::write_value(const void *owner, int16_t reg, int16_t
     }
     Request req{};
     req.owner = owner;
-    req.cmd = 0x03;
+    req.cmd = CMD_WRITE_SYSTEM_REG;
     req.reg = reg;
     req.val = value;
+    req.expected = 1;
     req.on_write = std::move(cb);
     this->enqueue_(std::move(req));
 }
@@ -65,6 +84,7 @@ bool RegoInterfaceComponent::enqueue_(Request &&req) {
                  (unsigned) this->queue_.size(), (unsigned) (uint16_t) req.reg);
         if (req.on_read) req.on_read(false, 0);
         if (req.on_write) req.on_write(false);
+        if (req.on_raw) req.on_raw(false, nullptr, 0);
         return false;
     }
     this->queue_.push_back(std::move(req));
@@ -137,8 +157,9 @@ void RegoInterfaceComponent::start_request_() {
     this->uart_->write_array(request, sizeof(request));
     this->uart_->flush();  // 9 bytes at 19200 baud: about 5 ms
 
-    // Expected answer length: read value = 5 bytes, write = 1 byte (ack).
-    this->expected_ = (req.cmd == 0x02) ? 5 : 1;
+    // Expected answer length: read value = 5 bytes, write = 1 byte (ack),
+    // raw reads give their own length.
+    this->expected_ = req.expected;
     this->received_ = 0;
     this->request_start_ = millis();
     this->state_ = State::WAITING;
@@ -151,6 +172,15 @@ void RegoInterfaceComponent::finish_request_(bool complete) {
     this->queue_.pop_front();
     this->state_ = State::IDLE;
     this->last_transaction_end_ = millis();
+
+    if (req.on_raw) {
+        // The caller interprets the answer itself, also a short one.
+        ESP_LOGD(TAG, "Response received: %s (%u of %u bytes, %u ms)",
+                 this->data_to_hexstr(this->response_, this->received_).c_str(), (unsigned) this->received_,
+                 (unsigned) this->expected_, (unsigned) (this->last_transaction_end_ - this->request_start_));
+        req.on_raw(complete, this->response_, this->received_);
+        return;
+    }
 
     bool ok = false;
     int16_t value = 0;
@@ -165,7 +195,7 @@ void RegoInterfaceComponent::finish_request_(bool complete) {
     } else {
         ESP_LOGD(TAG, "Response received: %s (%u ms)", this->data_to_hexstr(this->response_, this->received_).c_str(),
                  (unsigned) (this->last_transaction_end_ - this->request_start_));
-        if (req.cmd == 0x02) {
+        if (req.cmd == CMD_READ_SYSTEM_REG) {
             ok = this->decode_read_(&value);
         } else {
             ok = (this->response_[0] == 0x01);
