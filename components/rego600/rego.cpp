@@ -29,11 +29,11 @@ bool RegoInterfaceComponent::is_queued_(const void *owner, uint8_t cmd, int16_t 
     return false;
 }
 
-void RegoInterfaceComponent::read_value(const void *owner, int16_t reg, ReadCallback cb) {
-    if (this->is_queued_(owner, CMD_READ_SYSTEM_REG, reg)) return;
+void RegoInterfaceComponent::read_value(const void *owner, int16_t reg, ReadCallback cb, uint8_t cmd) {
+    if (this->is_queued_(owner, cmd, reg)) return;
     Request req{};
     req.owner = owner;
-    req.cmd = CMD_READ_SYSTEM_REG;
+    req.cmd = cmd;
     req.reg = reg;
     req.val = 0;
     req.expected = 5;
@@ -59,9 +59,9 @@ void RegoInterfaceComponent::write_value(const void *owner, int16_t reg, int16_t
     size_t first = (this->state_ == State::WAITING) ? 1 : 0;
     for (size_t i = first; i < this->queue_.size(); i++) {
         Request &q = this->queue_[i];
-        if (q.cmd == 0x03 && q.reg == reg) {
+        if (q.cmd == CMD_WRITE_SYSTEM_REG && q.reg == reg) {
             ESP_LOGD(TAG, "Write to 0x%04x already queued, replacing value %d with %d",
-                     (unsigned) (uint16_t) reg, q.val, value);
+                     (unsigned) (uint16_t) reg, (int) q.val, value);
             q.owner = owner;
             q.val = value;
             q.on_write = std::move(cb);
@@ -71,6 +71,17 @@ void RegoInterfaceComponent::write_value(const void *owner, int16_t reg, int16_t
     Request req{};
     req.owner = owner;
     req.cmd = CMD_WRITE_SYSTEM_REG;
+    req.reg = reg;
+    req.val = value;
+    req.expected = 1;
+    req.on_write = std::move(cb);
+    this->enqueue_(std::move(req));
+}
+
+void RegoInterfaceComponent::write_front_panel(const void *owner, int16_t reg, int32_t value, WriteCallback cb) {
+    Request req{};
+    req.owner = owner;
+    req.cmd = CMD_WRITE_FRONT_PANEL;
     req.reg = reg;
     req.val = value;
     req.expected = 1;
@@ -137,7 +148,12 @@ void RegoInterfaceComponent::start_request_() {
     request[0] = 0x81;
     request[1] = req.cmd;
     this->int16_to_7bit_array(req.reg, request + 2);
-    this->int16_to_7bit_array(req.val, request + 5);
+    if (req.cmd == CMD_WRITE_FRONT_PANEL) {
+        // Panel values are 21 bits (wheel left = 0x1FFFFF -> 7f 7f 7f)
+        int21_to_7bit_array(req.val, request + 5);
+    } else {
+        this->int16_to_7bit_array((int16_t) req.val, request + 5);
+    }
     request[8] = 0;
     for (int i = 2; i < 8; i++) {
         request[8] ^= request[i];
@@ -195,7 +211,8 @@ void RegoInterfaceComponent::finish_request_(bool complete) {
     } else {
         ESP_LOGD(TAG, "Response received: %s (%u ms)", this->data_to_hexstr(this->response_, this->received_).c_str(),
                  (unsigned) (this->last_transaction_end_ - this->request_start_));
-        if (req.cmd == CMD_READ_SYSTEM_REG) {
+        if (req.on_read) {
+            // Register and front panel reads share the 5-byte answer
             ok = this->decode_read_(&value);
         } else {
             ok = (this->response_[0] == 0x01);
@@ -231,6 +248,13 @@ void RegoInterfaceComponent::int16_to_7bit_array(int16_t value, uint8_t *write_a
     *(write_array+2) = (uint8_t)value & 0x7F;
     *(write_array+1) = (uint8_t)(value>>7) & 0x7F;
     *write_array = (uint8_t)(value>>14) & 0x03;
+}
+
+void RegoInterfaceComponent::int21_to_7bit_array(int32_t value, uint8_t *write_array)
+{
+    write_array[0] = (uint8_t) ((value >> 14) & 0x7F);
+    write_array[1] = (uint8_t) ((value >> 7) & 0x7F);
+    write_array[2] = (uint8_t) (value & 0x7F);
 }
 
 std::string RegoInterfaceComponent::data_to_hexstr(const uint8_t *data, size_t len)

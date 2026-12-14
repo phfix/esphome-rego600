@@ -55,6 +55,10 @@ binary_sensor:
     name: Radiator pump P1
     rego_variable: 0x0203
 
+  - platform: rego600
+    name: Alarm LED
+    front_panel_led: alarm   # power, pump, heating, boiler or alarm (instead of rego_variable)
+
 sensor:
   - platform: homeassistant  # Get actual indoor temp from other sensor, could also be a sensor read from rego600
     entity_id: sensor.indoor_temperature
@@ -90,6 +94,18 @@ button:               # UNTESTED!
     rego_variable: 0x0213
     payload: 0x01     # Optional, data to provide on action
     retry_write: 3    # Optional, retry writing event if com bussy
+
+  - platform: rego600
+    name: Panel wheel right
+    front_panel_key: wheel_right  # power, left, middle, right, wheel_left or wheel_right (instead of rego_variable)
+
+text_sensor:
+  - platform: rego600
+    name: Last alarm          # type: last_error (default), error code and time
+  - platform: rego600
+    type: display             # one row of the front panel display
+    row: 1                    # 1-4
+    name: Display row 1
 
 # Disabled: not really finalized, use the number component to set values
 # climate:

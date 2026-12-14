@@ -13,10 +13,12 @@ public:
     void press_action() override;
     void dump_config() override;
     void set_retry_write(uint8_t retry) { this->max_retry_attempts_ = retry; }
-    void set_action_payload(uint8_t payload) { this->action_payload_ = payload; }
+    void set_action_payload(int32_t payload) { this->action_payload_ = payload; }
+    void set_front_panel(bool front_panel) { this->front_panel_ = front_panel; }
 protected:
     void send_();
-    int16_t action_payload_ = 0;
+    int32_t action_payload_ = 0;
+    bool front_panel_ = false;
     uint8_t max_retry_attempts_ = 0;
     uint8_t attempt_ = 0;
 };

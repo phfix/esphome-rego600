@@ -6,23 +6,48 @@ from .. import rego_ns, RegoInterfaceComponent, CONF_HUB_ID, CONF_REGO_VARIABLE,
 
 DEPENDENCIES = ['rego600']
 
+CONF_FRONT_PANEL_KEY = "front_panel_key"
+
+# Front panel keys (Rego 600-635): address and value written with command 0x01.
+# From BlueAndi/IVTRego6xxControl.
+FRONT_PANEL_KEYS = {
+    "power": (0x0008, 0x000001),
+    "left": (0x0009, 0x000001),
+    "middle": (0x000A, 0x000001),
+    "right": (0x000B, 0x000001),
+    "wheel_left": (0x0044, 0x1FFFFF),
+    "wheel_right": (0x0044, 0x000001),
+}
+
 RegoButton = rego_ns.class_("RegoButton", button.Button, cg.PollingComponent)
-CONFIG_SCHEMA = button.button_schema(RegoButton).extend(
-    {
-        cv.GenerateID(): cv.declare_id(RegoButton),
-        cv.GenerateID(CONF_HUB_ID): cv.use_id(RegoInterfaceComponent),
-        cv.Required(CONF_REGO_VARIABLE): cv.hex_uint16_t,
-        cv.Optional(CONF_PAYLOAD, default=0): cv.hex_uint16_t,
-        cv.Optional(CONF_RETRY_WRITE, default=0): cv.uint8_t,
-    }
-).extend(cv.polling_component_schema('10s'))
+CONFIG_SCHEMA = cv.All(
+    button.button_schema(RegoButton).extend(
+        {
+            cv.GenerateID(): cv.declare_id(RegoButton),
+            cv.GenerateID(CONF_HUB_ID): cv.use_id(RegoInterfaceComponent),
+            # Either a system register to write payload to ...
+            cv.Optional(CONF_REGO_VARIABLE): cv.hex_uint16_t,
+            cv.Optional(CONF_PAYLOAD, default=0): cv.hex_uint16_t,
+            # ... or a key on the front panel
+            cv.Optional(CONF_FRONT_PANEL_KEY): cv.one_of(*FRONT_PANEL_KEYS, lower=True),
+            cv.Optional(CONF_RETRY_WRITE, default=0): cv.uint8_t,
+        }
+    ).extend(cv.polling_component_schema('never')),
+    cv.has_exactly_one_key(CONF_REGO_VARIABLE, CONF_FRONT_PANEL_KEY),
+)
 
 async def to_code(config):
     var = cg.new_Pvariable(config[CONF_ID])
     await cg.register_component(var, config)
     await button.register_button(var, config)
-    cg.add(var.set_rego_variable(int(config[CONF_REGO_VARIABLE])))
-    cg.add(var.set_action_payload(int(config[CONF_PAYLOAD])))
+    if CONF_FRONT_PANEL_KEY in config:
+        address, value = FRONT_PANEL_KEYS[config[CONF_FRONT_PANEL_KEY]]
+        cg.add(var.set_rego_variable(address))
+        cg.add(var.set_action_payload(value))
+        cg.add(var.set_front_panel(True))
+    else:
+        cg.add(var.set_rego_variable(int(config[CONF_REGO_VARIABLE])))
+        cg.add(var.set_action_payload(int(config[CONF_PAYLOAD])))
     cg.add(var.set_retry_write(int(config[CONF_RETRY_WRITE])))
     paren = await cg.get_variable(config[CONF_HUB_ID])
     cg.add(var.register_hub(paren))

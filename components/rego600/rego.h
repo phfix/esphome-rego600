@@ -37,9 +37,22 @@ using WriteCallback = std::function<void(bool ok)>;
 using RawCallback = std::function<void(bool ok, const uint8_t *data, size_t len)>;
 
 // Command ids (Rego 6xx serial protocol)
+static const uint8_t CMD_READ_FRONT_PANEL = 0x00;   // LEDs, 5-byte answer like a register read
+static const uint8_t CMD_WRITE_FRONT_PANEL = 0x01;  // keys and wheel, 1-byte ack
 static const uint8_t CMD_READ_SYSTEM_REG = 0x02;
 static const uint8_t CMD_WRITE_SYSTEM_REG = 0x03;
+static const uint8_t CMD_READ_DISPLAY = 0x20;       // one display row, 42-byte answer
 static const uint8_t CMD_READ_LAST_ERROR = 0x40;
+
+// Front panel addresses (Rego 600-635), from BlueAndi/IVTRego6xxControl
+static const uint16_t PANEL_KEY_POWER = 0x0008;
+static const uint16_t PANEL_KEY_LEFT = 0x0009;
+static const uint16_t PANEL_KEY_MIDDLE = 0x000A;
+static const uint16_t PANEL_KEY_RIGHT = 0x000B;
+static const uint16_t PANEL_WHEEL = 0x0044;
+static const int32_t PANEL_PRESS = 0x000001;
+static const int32_t PANEL_WHEEL_LEFT = 0x1FFFFF;   // -1 as a 21-bit value
+static const int32_t PANEL_WHEEL_RIGHT = 0x000001;
 
 class RegoInterfaceComponent : public Component {
 public:
@@ -50,11 +63,15 @@ public:
     // Queue a read of a register; cb is called from loop() with the result.
     // owner identifies the caller: a read for the same owner and register that
     // is already queued or in flight is not queued again.
-    void read_value(const void *owner, int16_t reg, ReadCallback cb);
+    // cmd is CMD_READ_SYSTEM_REG, or CMD_READ_FRONT_PANEL for the LEDs.
+    void read_value(const void *owner, int16_t reg, ReadCallback cb, uint8_t cmd = CMD_READ_SYSTEM_REG);
     // Queue a write of a register; cb is called from loop() with the result.
     // A write to the same register that is still waiting in the queue gets the
     // new value and callback instead (the latest value wins).
     void write_value(const void *owner, int16_t reg, int16_t value, WriteCallback cb);
+    // Queue a front panel key press or wheel step (value sent as 21 bits).
+    // Never merged with another queued press: two presses are two presses.
+    void write_front_panel(const void *owner, int16_t reg, int32_t value, WriteCallback cb);
     // Queue any read command with a known answer length (e.g. last error line,
     // 42 bytes); the raw answer is passed to cb. Duplicates are skipped like reads.
     void read_raw(const void *owner, uint8_t cmd, int16_t reg, size_t expected, RawCallback cb);
@@ -77,7 +94,7 @@ protected:
         const void *owner;
         uint8_t cmd;
         int16_t reg;
-        int16_t val;
+        int32_t val;
         size_t expected;
         ReadCallback on_read;
         WriteCallback on_write;
@@ -92,6 +109,7 @@ protected:
     bool decode_read_(int16_t *result);
     uint32_t response_timeout_() const { return this->read_delay_ + (uint32_t) this->read_retry_attempts_ * this->read_retry_sleep_; }
     void int16_to_7bit_array(int16_t value, uint8_t *write_array); // convert int (16 bit) to array for sending
+    static void int21_to_7bit_array(int32_t value, uint8_t *write_array);
     std::string data_to_hexstr(const uint8_t *data, size_t len);
 
     // Request state

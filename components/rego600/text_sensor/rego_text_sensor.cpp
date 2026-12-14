@@ -116,5 +116,60 @@ void RegoLastErrorTextSensor::update() {
     });
 }
 
+static const size_t DISPLAY_ROW_LEN = 42;
+static const size_t DISPLAY_CHARS = 20;
+
+bool RegoDisplayTextSensor::decode(const uint8_t *data, size_t len, std::string *text) {
+    if (data == nullptr || len < DISPLAY_ROW_LEN) {
+        return false;
+    }
+    uint8_t checksum = 0;
+    for (size_t i = 1; i < DISPLAY_ROW_LEN - 1; i++) {
+        checksum ^= data[i];
+    }
+    if (checksum != data[DISPLAY_ROW_LEN - 1]) {
+        ESP_LOGW(TAG, "Display row wrong checksum");
+        return false;
+    }
+    std::string out;
+    for (size_t i = 0; i < DISPLAY_CHARS; i++) {
+        uint8_t c = nibbles_to_byte(data + 1 + 2 * i);
+        if (c < 0x20 || c == 0x7F) {
+            out += ' ';            // control characters and padding
+        } else if (c < 0x80) {
+            out += (char) c;
+        } else {                   // ISO 8859-1 -> UTF-8
+            out += (char) (0xC0 | (c >> 6));
+            out += (char) (0x80 | (c & 0x3F));
+        }
+    }
+    size_t end = out.find_last_not_of(' ');
+    out.erase(end == std::string::npos ? 0 : end + 1);
+    *text = out;
+    return true;
+}
+
+void RegoDisplayTextSensor::dump_config() {
+    ESP_LOGCONFIG(TAG, "Rego display text sensor:");
+    LOG_TEXT_SENSOR("  ", "TextSensor", this);
+    ESP_LOGCONFIG(TAG, "  Row: %u", (unsigned) this->rego_variable_ + 1);
+    ESP_LOGCONFIG(TAG, "  Hub: %s", this->hub_->to_str().c_str());
+}
+
+void RegoDisplayTextSensor::update() {
+    this->hub_->read_raw(this, CMD_READ_DISPLAY, this->rego_variable_, DISPLAY_ROW_LEN,
+                         [this](bool complete, const uint8_t *data, size_t len) {
+        std::string text;
+        if (complete && RegoDisplayTextSensor::decode(data, len, &text)) {
+            if (text != this->state || !this->has_state()) {
+                this->publish_state(text);
+            }
+        } else {
+            ESP_LOGE(TAG, "Could not read display row %u for \"%s\" (%u bytes)",
+                     (unsigned) this->rego_variable_ + 1, this->get_name().c_str(), (unsigned) len);
+        }
+    });
+}
+
 }  // namespace rego
 }  // namespace esphome

@@ -22,5 +22,16 @@ public:
     static const char *describe(uint8_t code);
 };
 
+// One row of the front panel display (command 0x20, rego_variable = row 0..3).
+// The answer is 42 bytes: address, 20 characters as nibble pairs, checksum
+// (XOR of bytes 1..40). Characters are taken as ISO 8859-1 and sent as UTF-8.
+class RegoDisplayTextSensor : public text_sensor::TextSensor, public RegoBase {
+public:
+    void dump_config() override;
+    void update() override;
+
+    static bool decode(const uint8_t *data, size_t len, std::string *text);
+};
+
 }  // namespace rego
 }  // namespace esphome
