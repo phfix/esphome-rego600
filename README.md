@@ -77,6 +77,12 @@ sensor:
     name: Outdoor GT2
     rego_variable: 0x020A
 
+  - platform: rego600
+    name: Compressor starts
+    register_type: timer      # Optional: system (default, cmd 0x02), front_panel (0x00), timer (0x04), menu (0x06)
+    rego_variable: 0x0046
+    value_signed: false       # Optional, read as 0..65535 instead of -32768..32767
+
 number:               # UNTESTED!
   - platform: rego600
     name: GT1 Target value
